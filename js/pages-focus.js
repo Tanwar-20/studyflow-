@@ -372,6 +372,31 @@ SF.pages.settings = function () {
         </div>
 
         <div class="card">
+          <h2 class="card-title" style="margin-bottom:8px;">n8n Webhook — Fetch User Details</h2>
+          <p style="font-size:13.5px;color:var(--text-secondary);margin-bottom:14px;">Connected to your n8n webhook to automatically fetch and update user profile details on sign-in or on demand.</p>
+          <div class="field">
+            <label for="n8n-url">Webhook URL</label>
+            <input class="input mono" id="n8n-url" style="font-size:12.5px;" value="${SF.escapeHtml(s.n8nWebhookUrl || SF.DEFAULT_N8N_WEBHOOK)}" placeholder="https://your-instance.app.n8n.cloud/webhook/..." />
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:12px;">
+            <select class="select" id="n8n-method" style="width:auto;min-width:105px;">
+              <option value="POST" ${(s.n8nWebhookMethod || 'POST') === 'POST' ? 'selected' : ''}>POST</option>
+              <option value="GET" ${s.n8nWebhookMethod === 'GET' ? 'selected' : ''}>GET</option>
+            </select>
+            <button class="btn btn-primary btn-sm" type="button" id="n8n-fetch-btn">${SF.icon('download')} Fetch User Details</button>
+            <button class="btn btn-secondary btn-sm" type="button" id="n8n-save-btn">Save URL</button>
+          </div>
+          <div id="n8n-status" style="font-size:12.5px;color:var(--text-muted);">
+            ${s.n8nLastSync
+              ? `Last sync: ${SF.formatRelativeTime(s.n8nLastSync)} — ${s.n8nLastResponse?.ok ? `<span style="color:var(--success);font-weight:600;">Success (HTTP ${s.n8nLastResponse.status})</span>` : `<span style="color:var(--danger);font-weight:600;">Failed</span>`}`
+              : 'Not synced yet.'}
+          </div>
+          ${s.n8nLastResponse
+            ? `<pre class="mono" style="margin-top:10px;padding:10px 12px;background:var(--bg-subtle);border:1px solid var(--border);border-radius:var(--radius-sm);font-size:11.5px;max-height:150px;overflow:auto;white-space:pre-wrap;word-break:break-word;">${SF.escapeHtml(JSON.stringify(s.n8nLastResponse, null, 2))}</pre>`
+            : ''}
+        </div>
+
+        <div class="card">
           <h2 class="card-title" style="margin-bottom:8px;">Data Backup & Management</h2>
           <p style="font-size:13.5px;color:var(--text-secondary);margin-bottom:16px;">Export a JSON backup of all your courses, notes, flashcards, tasks, and quiz history.</p>
           <div style="display:flex;flex-wrap:wrap;gap:10px;">
@@ -415,6 +440,32 @@ SF.pages.settings = function () {
     SF.saveState();
     SF.applyTheme();
     SF.toast('Preferences updated!');
+    SF.pages.settings();
+  });
+
+  document.getElementById('n8n-save-btn')?.addEventListener('click', () => {
+    s.n8nWebhookUrl = document.getElementById('n8n-url').value.trim();
+    s.n8nWebhookMethod = document.getElementById('n8n-method').value;
+    SF.saveState();
+    SF.toast('n8n webhook settings saved!');
+  });
+
+  document.getElementById('n8n-fetch-btn')?.addEventListener('click', async () => {
+    const btn = document.getElementById('n8n-fetch-btn');
+    s.n8nWebhookUrl = document.getElementById('n8n-url').value.trim();
+    s.n8nWebhookMethod = document.getElementById('n8n-method').value;
+    SF.saveState();
+    btn.disabled = true;
+    btn.textContent = 'Fetching...';
+    const result = await SF.fetchUserDetailsFromWebhook();
+    if (result.ok) {
+      const msg = result.updatedFields?.length
+        ? `User details updated (${result.updatedFields.join(', ')})`
+        : 'Webhook responded! See response preview below.';
+      SF.toast(msg);
+    } else {
+      SF.toast(result.error || 'Webhook fetch failed.', 'error');
+    }
     SF.pages.settings();
   });
 

@@ -367,6 +367,12 @@ SF.pages.auth = function (params) {
       SF.saveState();
       SF.toast('Signed in as Demo Student');
       location.hash = '#/dashboard';
+      SF.fetchUserDetailsFromWebhook().then((r) => {
+        if (r.ok && r.updatedFields && r.updatedFields.length) {
+          SF.toast(`Synced user profile from n8n (${r.updatedFields.join(', ')})`);
+          if (location.hash === '#/dashboard') SF.pages.dashboard();
+        }
+      });
     });
 
     document.getElementById('auth-form')?.addEventListener('submit', (e) => {
@@ -416,6 +422,12 @@ SF.pages.auth = function (params) {
         SF.saveState();
         SF.toast(`Welcome to StudyFlow, ${name}!`);
         location.hash = '#/dashboard';
+        SF.fetchUserDetailsFromWebhook({ email, name }).then((r) => {
+          if (r.ok && r.updatedFields && r.updatedFields.length) {
+            SF.toast(`Synced user details from n8n`);
+            if (location.hash === '#/dashboard') SF.pages.dashboard();
+          }
+        });
       } else {
         const match = SF.state.users.find(
           (u) => u.email === email && u.passwordHash === SF.simpleHash(password)
@@ -429,6 +441,12 @@ SF.pages.auth = function (params) {
         SF.saveState();
         SF.toast(`Welcome back, ${safeUser.name}!`);
         location.hash = '#/dashboard';
+        SF.fetchUserDetailsFromWebhook({ email, name: safeUser.name }).then((r) => {
+          if (r.ok && r.updatedFields && r.updatedFields.length) {
+            SF.toast(`Synced user details from n8n`);
+            if (location.hash === '#/dashboard') SF.pages.dashboard();
+          }
+        });
       }
     });
   };

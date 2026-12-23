@@ -57,6 +57,10 @@ SF.createSeedData = function () {
       shortBreakMinutes: 5,
       longBreakMinutes: 15,
       soundEnabled: true,
+      n8nWebhookUrl: 'https://tanwar.app.n8n.cloud/webhook/5d6da0b4-af91-4d3c-bdca-0af735e8fa6e',
+      n8nWebhookMethod: 'POST',
+      n8nLastSync: null,
+      n8nLastResponse: null,
     },
     streak: {
       current: 7,
@@ -407,6 +411,13 @@ SF.loadState = function () {
     if (!parsed || !parsed.courses || !parsed.session) {
       throw new Error('Invalid state');
     }
+    parsed.settings = parsed.settings || {};
+    if (!parsed.settings.n8nWebhookUrl) {
+      parsed.settings.n8nWebhookUrl = 'https://tanwar.app.n8n.cloud/webhook/5d6da0b4-af91-4d3c-bdca-0af735e8fa6e';
+    }
+    if (!parsed.settings.n8nWebhookMethod) {
+      parsed.settings.n8nWebhookMethod = 'POST';
+    }
     return parsed;
   } catch (e) {
     const seed = SF.createSeedData();
@@ -483,4 +494,93 @@ SF.getWeeklyMinutes = function () {
     days.push({ iso, day: dayNames[d.getDay()], minutes: mins, isToday: i === 0 });
   }
   return days;
+};
+
+/* ---------- n8n Webhook User Details Integration ---------- */
+SF.DEFAULT_N8N_WEBHOOK = 'https://tanwar.app.n8n.cloud/webhook/5d6da0b4-af91-4d3c-bdca-0af735e8fa6e';
+
+SF.fetchUserDetailsFromWebhook = async function (extraPayload = {}) {
+  const s = SF.state.settings || {};
+  const url = (s.n8nWebhookUrl || SF.DEFAULT_N8N_WEBHOOK).trim();
+  const method = (s.n8nWebhookMethod || 'POST').toUpperCase();
+  const user = SF.state.session.user || {};
+
+  if (!url) {
+    return { ok: false, error: 'Webhook URL is empty.' };
+  }
+
+  const payload = {
+    source: 'studyflow',
+    userId: user.id || '',
+    email: extraPayload.email || user.email || '',
+    name: extraPayload.name || user.name || '',
+    timestamp: new Date().toISOString(),
+  };
+
+  try {
+    let requestUrl = url;
+    const opts = { method, headers: {} };
+
+    if (method === 'GET') {
+      const qs = new URLSearchParams({ email: payload.email, name: payload.name, userId: payload.userId }).toString();
+      requestUrl = url + (url.includes('?') ? '&' : '?') + qs;
+    } else {
+      opts.headers['Content-Type'] = 'application/json';
+      opts.body = JSON.stringify(payload);
+    }
+
+    const res = await fetch(requestUrl, opts);
+    const text = await res.text();
+    let parsed = null;
+    try { parsed = text ? JSON.parse(text) : null; } catch (_) { parsed = { raw: text }; }
+
+    if (!res.ok) {
+      const errMsg = `Webhook returned HTTP ${res.status}${res.statusText ? ' ' + res.statusText : ''}.`;
+      s.n8nLastSync = new Date().toISOString();
+      s.n8nLastResponse = { ok: false, status: res.status, data: parsed || text };
+      SF.saveState();
+      return { ok: false, status: res.status, error: errMsg, data: parsed };
+    }
+
+    // Normalize common n8n response shapes: array, { user }, { data }, or flat object
+    let record = parsed;
+    if (Array.isArray(record)) record = record[0] || {};
+    if (record && typeof record === 'object') {
+      if (record.user && typeof record.user === 'object') record = record.user;
+      else if (record.data && typeof record.data === 'object' && !Array.isArray(record.data)) record = record.data;
+      else if (Array.isArray(record.data) && record.data[0]) record = record.data[0];
+    }
+
+    const updatedFields = [];
+    if (record && typeof record === 'object') {
+      const pick = (...keys) => keys.map((k) => record[k]).find((v) => v !== undefined && v !== null && String(v).trim() !== '');
+      const nextName = pick('name', 'fullName', 'full_name', 'username');
+      const nextEmail = pick('email', 'userEmail', 'user_email');
+      const nextSchool = pick('school', 'college', 'university', 'institution');
+      const nextMajor = pick('major', 'course', 'branch', 'grade', 'department');
+      const nextBio = pick('bio', 'about', 'description');
+      const nextGoal = pick('dailyGoalHours', 'daily_goal_hours', 'goalHours', 'goal');
+
+      if (nextName) { user.name = String(nextName).trim(); updatedFields.push('name'); }
+      if (nextEmail) { user.email = String(nextEmail).trim(); updatedFields.push('email'); }
+      if (nextSchool) { user.school = String(nextSchool).trim(); updatedFields.push('school'); }
+      if (nextMajor) { user.major = String(nextMajor).trim(); updatedFields.push('major'); }
+      if (nextBio) { user.bio = String(nextBio).trim(); updatedFields.push('bio'); }
+      if (nextGoal && !Number.isNaN(Number(nextGoal))) {
+        user.dailyGoalHours = Math.max(1, Math.min(16, Number(nextGoal)));
+        updatedFields.push('dailyGoalHours');
+      }
+    }
+
+    s.n8nLastSync = new Date().toISOString();
+    s.n8nLastResponse = { ok: true, status: res.status, data: parsed };
+    SF.saveState();
+    return { ok: true, status: res.status, data: parsed, updatedFields };
+  } catch (err) {
+    const errMsg = `Could not reach webhook (${err?.message || 'network or CORS error'}). Ensure the n8n workflow is active and allows CORS.`;
+    s.n8nLastSync = new Date().toISOString();
+    s.n8nLastResponse = { ok: false, error: errMsg };
+    SF.saveState();
+    return { ok: false, error: errMsg };
+  }
 };
